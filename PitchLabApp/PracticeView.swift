@@ -1,0 +1,235 @@
+import SwiftUI
+
+struct PracticeView: View {
+    @State private var quizState: QuizState = QuizStore.shared.loadState()
+    @State private var isPlayingAudio: Bool = false
+
+    private var question: QuizQuestion { quizState.currentQuestion }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    // Stats bar
+                    HStack(spacing: 12) {
+                        statCard(title: "連勝", value: "🔥 \(quizState.streak)", color: .orange)
+                        statCard(title: "今日答題", value: "\(quizState.todayCorrect)/\(quizState.todayTotal)", color: .indigo)
+                        statCard(title: "正確率", value: quizState.todayTotal > 0 ? "\(quizState.accuracyPercent)%" : "--", color: .teal)
+                    }
+
+                    // Mode picker (all 8 modes)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                        ForEach(ExerciseMode.allCases) { m in
+                            Button {
+                                quizState = QuizStore.shared.selectMode(m)
+                            } label: {
+                                Text(m.shortTitle)
+                                    .font(.subheadline.weight(quizState.mode == m ? .bold : .medium))
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 8)
+                                    .background(
+                                        quizState.mode == m ? Color.indigo : Color.primary.opacity(0.07),
+                                        in: RoundedRectangle(cornerRadius: 10)
+                                    )
+                                    .foregroundStyle(quizState.mode == m ? .white : .primary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    // Question Card
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(question.promptTitle)
+                                    .font(.title3.bold())
+                                Text(question.promptSubtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+
+                            if let label = quizState.contextualSettingLabel {
+                                Button {
+                                    quizState = QuizStore.shared.cycleSetting()
+                                } label: {
+                                    Text(label)
+                                        .font(.caption.bold())
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 5)
+                                        .background(Color.indigo.opacity(0.15), in: Capsule())
+                                        .foregroundStyle(.indigo)
+                                }
+                                .buttonStyle(.plain)
+                            }
+
+                            Button {
+                                quizState = QuizStore.shared.toggleTimbre()
+                            } label: {
+                                Text(quizState.timbre.label)
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color.primary.opacity(0.08), in: Capsule())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        QuestionVisualView(visual: question.visual, compact: false)
+
+                        // Audio buttons
+                        HStack(spacing: 10) {
+                            Button {
+                                playAudio(payload: question.audioPayload)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isPlayingAudio ? "waveform" : "play.fill")
+                                    Text(quizState.isAnswered ? "重聽對照" : "播放題目")
+                                        .fontWeight(.semibold)
+                                }
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(Color.indigo, in: RoundedRectangle(cornerRadius: 12))
+                                .foregroundStyle(.white)
+                            }
+                            .buttonStyle(.plain)
+
+                            if let refPayload = question.referenceAudioPayload,
+                               let refLabel = question.referenceButtonLabel {
+                                Button {
+                                    playAudio(payload: refPayload)
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "music.note")
+                                        Text(refLabel)
+                                            .fontWeight(.semibold)
+                                    }
+                                    .padding(.horizontal, 16)
+                                    .padding(.vertical, 12)
+                                    .background(Color.indigo.opacity(0.14), in: RoundedRectangle(cornerRadius: 12))
+                                    .foregroundStyle(.indigo)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+
+                        // Answer choices
+                        let columns = (question.options.count == 3)
+                            ? Array(repeating: GridItem(.flexible(), spacing: 10), count: 3)
+                            : Array(repeating: GridItem(.flexible(), spacing: 10), count: 2)
+
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            ForEach(0..<question.options.count, id: \.self) { idx in
+                                Button {
+                                    if !quizState.isAnswered {
+                                        quizState = QuizStore.shared.submitAnswer(idx)
+                                    }
+                                } label: {
+                                    Text(question.options[idx])
+                                        .font(.subheadline.bold())
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 14)
+                                        .background(optionBackground(for: idx), in: RoundedRectangle(cornerRadius: 12))
+                                        .foregroundStyle(optionForeground(for: idx))
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(quizState.isAnswered)
+                            }
+                        }
+
+                        // Explanation & Next button
+                        if quizState.isAnswered {
+                            let isCorrect = (quizState.selectedIndex == question.correctIndex)
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack(spacing: 6) {
+                                    Image(systemName: isCorrect ? "checkmark.circle.fill" : "xmark.circle.fill")
+                                        .foregroundStyle(isCorrect ? .green : .red)
+                                    Text(isCorrect ? "答對了！" : "答錯 · 正解：\(question.options[question.correctIndex])")
+                                        .font(.subheadline.bold())
+                                        .foregroundStyle(isCorrect ? .green : .red)
+                                }
+                                Text(question.explanation)
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+
+                                Button {
+                                    quizState = QuizStore.shared.nextQuestion()
+                                    playAudio(payload: quizState.currentQuestion.audioPayload)
+                                } label: {
+                                    HStack {
+                                        Text("下一題並自動播音")
+                                            .fontWeight(.bold)
+                                        Image(systemName: "arrow.right")
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 11)
+                                    .background(isCorrect ? Color.green : Color.orange, in: RoundedRectangle(cornerRadius: 11))
+                                    .foregroundStyle(.white)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(12)
+                            .background((isCorrect ? Color.green : Color.red).opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                        }
+                    }
+                    .padding(16)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
+                }
+                .padding()
+            }
+            .navigationTitle("PitchLab 即時練耳")
+            .onDisappear {
+                ToneAudioPlayer.shared.stop()
+            }
+        }
+    }
+
+    private func statCard(title: String, value: String, color: Color) -> some View {
+        VStack(spacing: 4) {
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+            Text(value)
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(color)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func optionBackground(for idx: Int) -> Color {
+        guard let selected = quizState.selectedIndex else {
+            return Color.primary.opacity(0.07)
+        }
+        if idx == question.correctIndex {
+            return Color.green
+        }
+        if idx == selected {
+            return Color.red
+        }
+        return Color.primary.opacity(0.05)
+    }
+
+    private func optionForeground(for idx: Int) -> Color {
+        guard let selected = quizState.selectedIndex else {
+            return .primary
+        }
+        if idx == question.correctIndex || idx == selected {
+            return .white
+        }
+        return .secondary
+    }
+
+    private func playAudio(payload: String) {
+        let timbre = quizState.timbre
+        Task {
+            isPlayingAudio = true
+            await ToneAudioPlayer.shared.playEncodedPayload(payload, timbreRaw: timbre.rawValue)
+            isPlayingAudio = false
+        }
+    }
+}

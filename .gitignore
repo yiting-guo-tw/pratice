@@ -1,0 +1,9 @@
+# Xcode & build outputs
+PitchLab.xcodeproj/
+build/
+DerivedData/
+*.ipa
+*.xcarchive
+*.DS_Store
+.swiftpm/
+xcuserdata/

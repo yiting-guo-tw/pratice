@@ -1,0 +1,65 @@
+name: Build Unsigned iOS IPA
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+jobs:
+  build-ipa:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show Xcode version
+        run: |
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build unsigned Release app for iOS
+        run: |
+          xcodebuild \
+            -project PitchLab.xcodeproj \
+            -scheme PitchLab \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination "generic/platform=iOS" \
+            -derivedDataPath build/DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_IDENTITY="" \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            PROVISIONING_PROFILE_SPECIFIER="" \
+            build
+
+      - name: Verify embedded Widget Extension and package IPA
+        run: |
+          APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/PitchLab.app"
+          test -d "$APP_PATH"
+          test -d "$APP_PATH/PlugIns/PitchLabWidgetExtension.appex"
+          echo "Verified embedded widget extension: $APP_PATH/PlugIns/PitchLabWidgetExtension.appex"
+          rm -rf build/Payload build/PitchLab-unsigned.ipa
+          mkdir -p build/Payload
+          cp -R "$APP_PATH" build/Payload/
+          cd build
+          zip -qry PitchLab-unsigned.ipa Payload
+          ls -lh PitchLab-unsigned.ipa
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: PitchLab-unsigned-ipa
+          path: build/PitchLab-unsigned.ipa
+          retention-days: 30
