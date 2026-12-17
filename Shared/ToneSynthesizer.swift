@@ -2,6 +2,7 @@ import Foundation
 
 enum ToneSynthesizer {
     private static let sampleRate: Double = 44100.0
+    private static let leadInSilence: Double = 0.08
 
     static func synthesizeWAV(events: [AudioNoteEvent], timbre: ToneTimbre) -> (data: Data, duration: Double)? {
         guard !events.isEmpty else { return nil }
@@ -11,7 +12,7 @@ enum ToneSynthesizer {
             let end = max(0.0, ev.s) + max(0.05, ev.d)
             if end > maxEnd { maxEnd = end }
         }
-        let totalDuration = maxEnd + 0.12
+        let totalDuration = leadInSilence + maxEnd + 0.15
         let sampleCount = Int(ceil(totalDuration * sampleRate))
         guard sampleCount > 0 else { return nil }
 
@@ -29,7 +30,7 @@ enum ToneSynthesizer {
 
         for ev in events {
             guard !ev.f.isEmpty else { continue }
-            let startIdx = max(0, Int(ev.s * sampleRate))
+            let startIdx = max(0, Int((max(0.0, ev.s) + leadInSilence) * sampleRate))
             let durSamples = max(1, Int(ev.d * sampleRate))
             let endIdx = min(sampleCount, startIdx + durSamples)
             let noteScale = 1.0 / sqrt(Double(ev.f.count))
@@ -65,13 +66,13 @@ enum ToneSynthesizer {
             }
         }
 
-        // Normalize peak to 0.78 to prevent clipping on chords
+        // Normalize peak to 0.85 to stay crisp on iPhone speakers without clipping
         var peak: Float = 0.0
         for s in buffer {
             let a = abs(s)
             if a > peak { peak = a }
         }
-        let gain: Float = (peak > 0.0001) ? (0.78 / peak) : 1.0
+        let gain: Float = (peak > 0.0001) ? (0.85 / peak) : 1.0
 
         let dataSize = sampleCount * 2
         let riffSize = 36 + dataSize
