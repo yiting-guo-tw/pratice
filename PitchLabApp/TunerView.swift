@@ -152,6 +152,28 @@ struct TunerView: View {
                             .background((matched ? Color.green : Color.indigo).opacity(0.14), in: Capsule())
                             .foregroundStyle(matched ? .green : .indigo)
                     }
+
+                    // Live Microphone Input Level Meter
+                    HStack(spacing: 8) {
+                        Image(systemName: detector.isListening ? "mic.fill" : "mic.slash")
+                            .font(.caption2)
+                            .foregroundStyle(detector.isListening ? .teal : .secondary)
+                        Text("收音音量")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                        GeometryReader { geo in
+                            ZStack(alignment: .leading) {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.10))
+                                Capsule()
+                                    .fill(detector.inputLevel > 0.12 ? Color.teal : Color.secondary.opacity(0.5))
+                                    .frame(width: max(4, geo.size.width * CGFloat(detector.inputLevel)))
+                                    .animation(.easeOut(duration: 0.08), value: detector.inputLevel)
+                            }
+                        }
+                        .frame(height: 8)
+                    }
+                    .padding(.top, 4)
                 }
                 .padding(20)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16))
