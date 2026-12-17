@@ -21,9 +21,9 @@ targets:
     platform: iOS
     sources:
       - path: PitchLabApp
+        excludes:
+          - "Info.plist"
       - path: Shared
-    info:
-      path: PitchLabApp/Info.plist
     dependencies:
       - target: PitchLabWidgetExtension
         embed: true
@@ -31,6 +31,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pitchlab.eartrainer
         PRODUCT_NAME: PitchLab
+        INFOPLIST_FILE: PitchLabApp/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: ""
@@ -43,13 +44,14 @@ targets:
     platform: iOS
     sources:
       - path: PitchLabWidget
+        excludes:
+          - "Info.plist"
       - path: Shared
-    info:
-      path: PitchLabWidget/Info.plist
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.pitchlab.eartrainer.widget
         PRODUCT_NAME: PitchLabWidgetExtension
+        INFOPLIST_FILE: PitchLabWidget/Info.plist
         GENERATE_INFOPLIST_FILE: NO
         SKIP_INSTALL: YES
         LD_RUNPATH_SEARCH_PATHS:

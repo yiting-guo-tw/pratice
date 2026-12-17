@@ -38,7 +38,6 @@ jobs:
             -derivedDataPath build/DerivedData \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
-            CODE_SIGNING_IDENTITY="" \
             CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
             PROVISIONING_PROFILE_SPECIFIER="" \
@@ -47,9 +46,17 @@ jobs:
       - name: Verify embedded Widget Extension and package IPA
         run: |
           APP_PATH="build/DerivedData/Build/Products/Release-iphoneos/PitchLab.app"
+          EXT_PATH="$APP_PATH/PlugIns/PitchLabWidgetExtension.appex"
           test -d "$APP_PATH"
-          test -d "$APP_PATH/PlugIns/PitchLabWidgetExtension.appex"
-          echo "Verified embedded widget extension: $APP_PATH/PlugIns/PitchLabWidgetExtension.appex"
+          test -d "$EXT_PATH"
+          echo "=== Main App Info.plist ==="
+          plutil -p "$APP_PATH/Info.plist"
+          echo "=== Widget Extension Info.plist ==="
+          plutil -p "$EXT_PATH/Info.plist"
+          plutil -p "$EXT_PATH/Info.plist" | grep -q "com.apple.widgetkit-extension"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "audio"
+          plutil -p "$APP_PATH/Info.plist" | grep -q "pitchwidget"
+          echo "Verified embedded widget extension & Info.plist keys!"
           rm -rf build/Payload build/PitchLab-unsigned.ipa
           mkdir -p build/Payload
           cp -R "$APP_PATH" build/Payload/
