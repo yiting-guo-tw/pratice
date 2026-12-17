@@ -126,3 +126,16 @@ struct ToggleTimbreIntent: AppIntent {
         return .result()
     }
 }
+
+struct ToggleBeginnerModeIntent: AppIntent {
+    static var title: LocalizedStringResource = "切換新手或全範圍"
+    static var openAppWhenRun: Bool = false
+
+    init() {}
+
+    func perform() async throws -> some IntentResult {
+        QuizStore.shared.toggleBeginnerOnly()
+        WidgetCenter.shared.reloadAllTimelines()
+        return .result()
+    }
+}

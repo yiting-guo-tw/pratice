@@ -6,11 +6,15 @@ enum ExerciseMode: String, Codable, CaseIterable, Identifiable {
     case chord
     case staff
     case degree
-    case scale
+    case melody
+    case inversion
     case progression
+    case scale
     case keyboard
 
     var id: String { rawValue }
+
+    static let pageCount = 3
 
     var shortTitle: String {
         switch self {
@@ -19,8 +23,10 @@ enum ExerciseMode: String, Codable, CaseIterable, Identifiable {
         case .chord:       return "和弦"
         case .staff:       return "識譜"
         case .degree:      return "級數"
-        case .scale:       return "音階"
+        case .melody:      return "旋律"
+        case .inversion:   return "轉位"
         case .progression: return "進行"
+        case .scale:       return "音階"
         case .keyboard:    return "鍵盤"
         }
     }
@@ -32,8 +38,10 @@ enum ExerciseMode: String, Codable, CaseIterable, Identifiable {
         case .chord:       return "和弦性質聽辨"
         case .staff:       return "五線譜識譜與調號"
         case .degree:      return "功能級數（相對音高）"
-        case .scale:       return "音階與調式聽辨"
+        case .melody:      return "短旋律聽寫（3 音）"
+        case .inversion:   return "和弦轉位辨識"
         case .progression: return "和弦進行聽辨"
+        case .scale:       return "音階與調式聽辨"
         case .keyboard:    return "鋼琴鍵盤辨識"
         }
     }
@@ -42,46 +50,80 @@ enum ExerciseMode: String, Codable, CaseIterable, Identifiable {
         switch self {
         case .intonation, .interval, .chord, .staff:
             return 0
-        case .degree, .scale, .progression, .keyboard:
+        case .degree, .melody, .inversion, .progression:
             return 1
+        case .scale, .keyboard:
+            return 2
         }
     }
 
     static func modes(forPage page: Int) -> [ExerciseMode] {
-        page == 0
-            ? [.intonation, .interval, .chord, .staff]
-            : [.degree, .scale, .progression, .keyboard]
+        switch page {
+        case 0:  return [.intonation, .interval, .chord, .staff]
+        case 1:  return [.degree, .melody, .inversion, .progression]
+        default: return [.scale, .keyboard]
+        }
     }
 }
 
-enum IntonationDifficulty: Int, Codable, CaseIterable {
-    case easy = 30
-    case medium = 15
-    case hard = 8
-    case pro = 5
+enum IntonationPreset: String, Codable, CaseIterable {
+    case single30
+    case single15
+    case single8
+    case single5
+    case fifth15
+    case fifth8
 
-    var label: String { "±\(rawValue)¢" }
-
-    var next: IntonationDifficulty {
+    var cents: Int {
         switch self {
-        case .easy:   return .medium
-        case .medium: return .hard
-        case .hard:   return .pro
-        case .pro:    return .easy
+        case .single30: return 30
+        case .single15, .fifth15: return 15
+        case .single8, .fifth8:   return 8
+        case .single5:  return 5
         }
+    }
+
+    var isHarmonicFifth: Bool {
+        self == .fifth15 || self == .fifth8
+    }
+
+    var label: String {
+        switch self {
+        case .single30: return "單音±30¢"
+        case .single15: return "單音±15¢"
+        case .single8:  return "單音±8¢"
+        case .single5:  return "單音±5¢"
+        case .fifth15:  return "五度±15¢"
+        case .fifth8:   return "五度±8¢"
+        }
+    }
+
+    var next: IntonationPreset {
+        let all = Self.allCases
+        guard let idx = all.firstIndex(of: self) else { return .single15 }
+        return all[(idx + 1) % all.count]
     }
 }
 
 enum IntervalPlayStyle: String, Codable {
     case ascending
+    case descending
     case harmonic
 
     var label: String {
-        self == .ascending ? "上行" : "和聲"
+        switch self {
+        case .ascending:  return "上行"
+        case .descending: return "下行"
+        case .harmonic:   return "和聲"
+        }
     }
 
-    var toggled: IntervalPlayStyle {
-        self == .ascending ? .harmonic : .ascending
+    var next: IntervalPlayStyle {
+        switch self {
+        case .ascending:  return .descending
+        case .descending: return .harmonic
+        case .harmonic:   return .ascending
+        }
     }
 }
 
@@ -95,6 +137,36 @@ enum ChordPlayStyle: String, Codable {
 
     var toggled: ChordPlayStyle {
         self == .block ? .arpeggio : .block
+    }
+}
+
+enum StaffClef: String, Codable {
+    case treble
+    case bass
+}
+
+enum StaffClefMode: String, Codable {
+    case treble
+    case bass
+    case keySig
+    case mixed
+
+    var label: String {
+        switch self {
+        case .treble: return "高音譜"
+        case .bass:   return "低音譜"
+        case .keySig: return "調號"
+        case .mixed:  return "綜合"
+        }
+    }
+
+    var next: StaffClefMode {
+        switch self {
+        case .treble: return .bass
+        case .bass:   return .keySig
+        case .keySig: return .mixed
+        case .mixed:  return .treble
+        }
     }
 }
 
@@ -134,22 +206,23 @@ struct VisualHint: Codable, Hashable {
     var centsHint: Int = 15
     var staffStep: Int = 0
     var staffAccidental: Int = 0
+    var staffClef: StaffClef = .treble
     var keySigCount: Int = 0
     var keySigIsSharp: Bool = true
     var highlightedMidis: [Int] = []
 
     static let none = VisualHint(kind: .none)
 
-    static func intonation(refNote: String, refHz: Double, centsHint: Int) -> VisualHint {
-        VisualHint(kind: .intonation, title: refNote, refHz: refHz, centsHint: centsHint)
+    static func intonation(refNote: String, refHz: Double, centsHint: Int, subtitle: String = "測試音誤差") -> VisualHint {
+        VisualHint(kind: .intonation, title: refNote, subtitle: subtitle, refHz: refHz, centsHint: centsHint)
     }
 
-    static func staffNote(step: Int, accidental: Int) -> VisualHint {
-        VisualHint(kind: .staffNote, staffStep: step, staffAccidental: accidental)
+    static func staffNote(step: Int, accidental: Int, clef: StaffClef) -> VisualHint {
+        VisualHint(kind: .staffNote, staffStep: step, staffAccidental: accidental, staffClef: clef)
     }
 
     static func keySignature(count: Int, isSharp: Bool) -> VisualHint {
-        VisualHint(kind: .keySignature, keySigCount: count, keySigIsSharp: isSharp)
+        VisualHint(kind: .keySignature, staffClef: .treble, keySigCount: count, keySigIsSharp: isSharp)
     }
 
     static func keyboard(midis: [Int]) -> VisualHint {
@@ -164,8 +237,10 @@ struct VisualHint: Codable, Hashable {
 struct QuizQuestion: Codable, Hashable {
     let id: String
     let mode: ExerciseMode
+    let topicKey: String
     let promptTitle: String
     let promptSubtitle: String
+    let beginnerTip: String
     let visual: VisualHint
     let options: [String]
     let correctIndex: Int
@@ -178,10 +253,13 @@ struct QuizQuestion: Codable, Hashable {
 struct QuizState: Codable, Hashable {
     var mode: ExerciseMode
     var modePage: Int
-    var intonationDifficulty: IntonationDifficulty
+    var intonationPreset: IntonationPreset
     var intervalStyle: IntervalPlayStyle
     var chordStyle: ChordPlayStyle
+    var staffClefMode: StaffClefMode
     var timbre: ToneTimbre
+    var beginnerOnly: Bool
+    var wrongWeights: [String: Int]
     var currentQuestion: QuizQuestion
     var selectedIndex: Int?
     var streak: Int
@@ -198,9 +276,11 @@ struct QuizState: Codable, Hashable {
 
     var contextualSettingLabel: String? {
         switch mode {
-        case .intonation: return intonationDifficulty.label
+        case .intonation: return intonationPreset.label
         case .interval:   return intervalStyle.label
         case .chord:      return chordStyle.label
+        case .inversion:  return chordStyle.label
+        case .staff:      return staffClefMode.label
         default:          return nil
         }
     }

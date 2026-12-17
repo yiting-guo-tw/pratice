@@ -111,11 +111,12 @@ private struct LargeWidgetView: View {
                 }
             }
 
-            // Row 2: Title + contextual setting chip + timbre chip + tuner deep-link
-            HStack(spacing: 6) {
+            // Row 2: Title + contextual setting chip + beginner chip + timbre chip + tuner deep-link
+            HStack(spacing: 4) {
                 Text(question.promptTitle)
-                    .font(.subheadline.bold())
+                    .font(.caption.bold())
                     .lineLimit(1)
+                    .minimumScaleFactor(0.85)
 
                 Spacer(minLength: 2)
 
@@ -123,7 +124,7 @@ private struct LargeWidgetView: View {
                     Button(intent: CycleSettingIntent()) {
                         Text(settingLabel)
                             .font(.caption2.bold())
-                            .padding(.horizontal, 7)
+                            .padding(.horizontal, 6)
                             .padding(.vertical, 3)
                             .background(Color.indigo.opacity(0.15), in: Capsule())
                             .foregroundStyle(.indigo)
@@ -131,10 +132,23 @@ private struct LargeWidgetView: View {
                     .buttonStyle(.plain)
                 }
 
+                Button(intent: ToggleBeginnerModeIntent()) {
+                    Text(state.beginnerOnly ? "新手" : "全題")
+                        .font(.caption2.bold())
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(
+                            state.beginnerOnly ? Color.teal.opacity(0.18) : Color.primary.opacity(0.08),
+                            in: Capsule()
+                        )
+                        .foregroundStyle(state.beginnerOnly ? .teal : .secondary)
+                }
+                .buttonStyle(.plain)
+
                 Button(intent: ToggleTimbreIntent()) {
                     Text(state.timbre.label)
                         .font(.caption2.medium())
-                        .padding(.horizontal, 7)
+                        .padding(.horizontal, 6)
                         .padding(.vertical, 3)
                         .background(Color.primary.opacity(0.08), in: Capsule())
                         .foregroundStyle(.secondary)

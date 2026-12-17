@@ -11,15 +11,18 @@ struct QuestionVisualView: View {
                 refNote: visual.title,
                 refHz: visual.refHz,
                 centsHint: visual.centsHint,
+                subtitle: visual.subtitle.isEmpty ? "測試音誤差" : visual.subtitle,
                 compact: compact
             )
         case .staffNote:
-            TrebleStaffView(
+            MusicStaffView(
+                clef: visual.staffClef,
                 mode: .note(step: visual.staffStep, accidental: visual.staffAccidental),
                 compact: compact
             )
         case .keySignature:
-            TrebleStaffView(
+            MusicStaffView(
+                clef: .treble,
                 mode: .keySignature(count: visual.keySigCount, isSharp: visual.keySigIsSharp),
                 compact: compact
             )
@@ -58,6 +61,7 @@ struct IntonationVisualView: View {
     let refNote: String
     let refHz: Double
     let centsHint: Int
+    var subtitle: String = "測試音誤差"
     let compact: Bool
 
     var body: some View {
@@ -70,6 +74,7 @@ struct IntonationVisualView: View {
                     Text(refNote)
                         .font(compact ? .subheadline.bold() : .title3.bold())
                         .foregroundStyle(.primary)
+                        .lineLimit(1)
                     Text(String(format: "%.1f Hz", refHz))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
@@ -81,7 +86,7 @@ struct IntonationVisualView: View {
                 .foregroundStyle(.indigo)
             Spacer(minLength: 4)
             VStack(alignment: .trailing, spacing: 2) {
-                Text("測試音誤差")
+                Text(subtitle)
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                 Text("±\(centsHint) cents")
@@ -100,16 +105,17 @@ enum StaffDisplayMode {
     case keySignature(count: Int, isSharp: Bool)
 }
 
-struct TrebleStaffView: View {
+struct MusicStaffView: View {
+    let clef: StaffClef
     let mode: StaffDisplayMode
     let compact: Bool
 
-    // Staff line steps: E4=2, G4=4, B4=6, D5=8, F5=10
-    private let staffLineSteps = [2, 4, 6, 8, 10]
-    // Sharp order on treble staff: F5(10), C5(7), G5(11), D5(8)
-    private let sharpSteps = [10, 7, 11, 8]
-    // Flat order on treble staff: B4(6), E5(9), A4(5), D5(8)
-    private let flatSteps = [6, 9, 5, 8]
+    // Unified relative steps: 0 = bottom line, 2 = 2nd, 4 = middle, 6 = 4th, 8 = top line
+    private let staffLineSteps = [0, 2, 4, 6, 8]
+    // Sharp order on treble staff (relative to bottom line E4=0): F5(8), C5(5), G5(9), D5(6)
+    private let sharpSteps = [8, 5, 9, 6]
+    // Flat order on treble staff (relative to bottom line E4=0): B4(4), E5(7), A4(3), D5(6)
+    private let flatSteps = [4, 7, 3, 6]
 
     var body: some View {
         GeometryReader { geo in
@@ -118,9 +124,9 @@ struct TrebleStaffView: View {
             let lineSpacing = min(h / 7.5, compact ? 7.5 : 10.0)
             let halfStep = lineSpacing / 2.0
             let centerY = h * 0.54
-            // Step 6 (B4) is the middle line
+            // Step 4 is the middle line
             let yForStep: (Int) -> CGFloat = { step in
-                centerY - CGFloat(step - 6) * halfStep
+                centerY - CGFloat(step - 4) * halfStep
             }
 
             ZStack {
@@ -137,28 +143,35 @@ struct TrebleStaffView: View {
                 }
                 .stroke(Color.primary.opacity(0.45), lineWidth: 1)
 
-                // Treble Clef glyph
-                Text("𝄞")
-                    .font(.system(size: lineSpacing * 4.4))
-                    .foregroundStyle(.primary.opacity(0.85))
-                    .position(x: 28, y: yForStep(5))
+                // Clef glyph
+                if clef == .treble {
+                    Text("𝄞")
+                        .font(.system(size: lineSpacing * 4.4))
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .position(x: 28, y: yForStep(3))
+                } else {
+                    Text("𝄢")
+                        .font(.system(size: lineSpacing * 3.4))
+                        .foregroundStyle(.primary.opacity(0.85))
+                        .position(x: 30, y: yForStep(5))
+                }
 
                 switch mode {
                 case .note(let step, let accidental):
                     let noteX = w * 0.56
                     let noteY = yForStep(step)
 
-                    // Ledger line for C4 (step 0) or A5 (step 12)
-                    if step <= 0 {
+                    // Ledger line below (-2) or above (10)
+                    if step <= -2 {
                         Path { p in
-                            let ly = yForStep(0)
+                            let ly = yForStep(-2)
                             p.move(to: CGPoint(x: noteX - lineSpacing * 1.1, y: ly))
                             p.addLine(to: CGPoint(x: noteX + lineSpacing * 1.1, y: ly))
                         }
                         .stroke(Color.primary.opacity(0.75), lineWidth: 1.2)
-                    } else if step >= 12 {
+                    } else if step >= 10 {
                         Path { p in
-                            let ly = yForStep(12)
+                            let ly = yForStep(10)
                             p.move(to: CGPoint(x: noteX - lineSpacing * 1.1, y: ly))
                             p.addLine(to: CGPoint(x: noteX + lineSpacing * 1.1, y: ly))
                         }
@@ -175,7 +188,7 @@ struct TrebleStaffView: View {
 
                     // Stem
                     Path { p in
-                        if step < 6 {
+                        if step < 4 {
                             let sx = noteX + lineSpacing * 0.52
                             p.move(to: CGPoint(x: sx, y: noteY))
                             p.addLine(to: CGPoint(x: sx, y: noteY - lineSpacing * 2.8))
@@ -224,7 +237,6 @@ struct PianoKeyboardView: View {
 
     // 10 white keys: C4(60) D4(62) E4(64) F4(65) G4(67) A4(69) B4(71) C5(72) D5(74) E5(76)
     private let whiteMidis = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76]
-    // Black keys with their left-edge position in white-key units
     private let blackKeys: [(midi: Int, offset: CGFloat)] = [
         (61, 0.68),
         (63, 1.68),

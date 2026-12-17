@@ -3,33 +3,38 @@ import SwiftUI
 struct PracticeView: View {
     @State private var quizState: QuizState = QuizStore.shared.loadState()
     @State private var isPlayingAudio: Bool = false
+    @State private var showTip: Bool = false
 
     private var question: QuizQuestion { quizState.currentQuestion }
+    private var isAdaptiveReview: Bool {
+        quizState.wrongWeights[question.topicKey, default: 0] > 0
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
                     // Stats bar
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         statCard(title: "連勝", value: "🔥 \(quizState.streak)", color: .orange)
                         statCard(title: "今日答題", value: "\(quizState.todayCorrect)/\(quizState.todayTotal)", color: .indigo)
                         statCard(title: "正確率", value: quizState.todayTotal > 0 ? "\(quizState.accuracyPercent)%" : "--", color: .teal)
                     }
 
-                    // Mode picker (all 8 modes)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4), spacing: 8) {
+                    // Mode picker (all 10 modes: 5 x 2 grid)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
                         ForEach(ExerciseMode.allCases) { m in
                             Button {
+                                showTip = false
                                 quizState = QuizStore.shared.selectMode(m)
                             } label: {
                                 Text(m.shortTitle)
-                                    .font(.subheadline.weight(quizState.mode == m ? .bold : .medium))
+                                    .font(.caption.weight(quizState.mode == m ? .bold : .medium))
                                     .frame(maxWidth: .infinity)
                                     .padding(.vertical, 8)
                                     .background(
                                         quizState.mode == m ? Color.indigo : Color.primary.opacity(0.07),
-                                        in: RoundedRectangle(cornerRadius: 10)
+                                        in: RoundedRectangle(cornerRadius: 9)
                                     )
                                     .foregroundStyle(quizState.mode == m ? .white : .primary)
                             }
@@ -38,24 +43,38 @@ struct PracticeView: View {
                     }
 
                     // Question Card
-                    VStack(alignment: .leading, spacing: 14) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(question.promptTitle)
-                                    .font(.title3.bold())
+                    VStack(alignment: .leading, spacing: 12) {
+                        HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(question.promptTitle)
+                                        .font(.headline)
+                                    if isAdaptiveReview {
+                                        Text("重點複習")
+                                            .font(.caption2.bold())
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 2)
+                                            .background(Color.orange.opacity(0.18), in: Capsule())
+                                            .foregroundStyle(.orange)
+                                    }
+                                }
                                 Text(question.promptSubtitle)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                             Spacer()
+                        }
 
+                        // Controls bar: contextual setting + beginner scope + timbre + beginner tip toggle
+                        HStack(spacing: 6) {
                             if let label = quizState.contextualSettingLabel {
                                 Button {
+                                    showTip = false
                                     quizState = QuizStore.shared.cycleSetting()
                                 } label: {
                                     Text(label)
                                         .font(.caption.bold())
-                                        .padding(.horizontal, 10)
+                                        .padding(.horizontal, 9)
                                         .padding(.vertical, 5)
                                         .background(Color.indigo.opacity(0.15), in: Capsule())
                                         .foregroundStyle(.indigo)
@@ -64,16 +83,54 @@ struct PracticeView: View {
                             }
 
                             Button {
+                                showTip = false
+                                quizState = QuizStore.shared.toggleBeginnerOnly()
+                            } label: {
+                                Text(quizState.beginnerOnly ? "新手範圍" : "全部題庫")
+                                    .font(.caption.bold())
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background(
+                                        quizState.beginnerOnly ? Color.teal.opacity(0.18) : Color.primary.opacity(0.08),
+                                        in: Capsule()
+                                    )
+                                    .foregroundStyle(quizState.beginnerOnly ? .teal : .secondary)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
                                 quizState = QuizStore.shared.toggleTimbre()
                             } label: {
                                 Text(quizState.timbre.label)
                                     .font(.caption.weight(.medium))
-                                    .padding(.horizontal, 10)
+                                    .padding(.horizontal, 9)
                                     .padding(.vertical, 5)
                                     .background(Color.primary.opacity(0.08), in: Capsule())
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.plain)
+
+                            Spacer()
+
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    showTip.toggle()
+                                }
+                            } label: {
+                                Label("白話提示", systemImage: showTip ? "questionmark.circle.fill" : "questionmark.circle")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(.indigo)
+                            }
+                            .buttonStyle(.plain)
+                        }
+
+                        if showTip {
+                            Text("💡 \(question.beginnerTip)")
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.indigo.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                         }
 
                         QuestionVisualView(visual: question.visual, compact: false)
@@ -156,6 +213,7 @@ struct PracticeView: View {
                                     .foregroundStyle(.primary)
 
                                 Button {
+                                    showTip = false
                                     quizState = QuizStore.shared.nextQuestion()
                                     playAudio(payload: quizState.currentQuestion.audioPayload)
                                 } label: {

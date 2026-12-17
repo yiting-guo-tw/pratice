@@ -4,7 +4,7 @@ final class QuizStore {
     static let shared = QuizStore()
 
     private let defaults: UserDefaults
-    private let stateKey = "pitchlab.quiz.state.v1"
+    private let stateKey = "pitchlab.quiz.state.v2"
     private let lock = NSLock()
 
     init(defaults: UserDefaults = .standard) {
@@ -36,17 +36,23 @@ final class QuizStore {
 
         let initialQuestion = QuizEngine.generateQuestion(
             mode: .intonation,
-            intonationDifficulty: .medium,
+            intonationPreset: .single15,
             intervalStyle: .ascending,
-            chordStyle: .block
+            chordStyle: .block,
+            staffClefMode: .treble,
+            beginnerOnly: true,
+            wrongWeights: [:]
         )
         let initial = QuizState(
             mode: .intonation,
             modePage: 0,
-            intonationDifficulty: .medium,
+            intonationPreset: .single15,
             intervalStyle: .ascending,
             chordStyle: .block,
+            staffClefMode: .treble,
             timbre: .piano,
+            beginnerOnly: true,
+            wrongWeights: [:],
             currentQuestion: initialQuestion,
             selectedIndex: nil,
             streak: 0,
@@ -70,12 +76,7 @@ final class QuizStore {
         state.mode = mode
         state.modePage = mode.page
         state.selectedIndex = nil
-        state.currentQuestion = QuizEngine.generateQuestion(
-            mode: state.mode,
-            intonationDifficulty: state.intonationDifficulty,
-            intervalStyle: state.intervalStyle,
-            chordStyle: state.chordStyle
-        )
+        state.currentQuestion = makeQuestion(for: state)
         saveState(state)
         return state
     }
@@ -83,16 +84,11 @@ final class QuizStore {
     @discardableResult
     func toggleModePage() -> QuizState {
         var state = loadState()
-        state.modePage = (state.modePage == 0) ? 1 : 0
+        state.modePage = (state.modePage + 1) % ExerciseMode.pageCount
         let firstInPage = ExerciseMode.modes(forPage: state.modePage).first ?? .intonation
         state.mode = firstInPage
         state.selectedIndex = nil
-        state.currentQuestion = QuizEngine.generateQuestion(
-            mode: state.mode,
-            intonationDifficulty: state.intonationDifficulty,
-            intervalStyle: state.intervalStyle,
-            chordStyle: state.chordStyle
-        )
+        state.currentQuestion = makeQuestion(for: state)
         saveState(state)
         return state
     }
@@ -105,11 +101,22 @@ final class QuizStore {
 
         state.selectedIndex = index
         state.todayTotal += 1
+        let key = state.currentQuestion.topicKey
         if index == state.currentQuestion.correctIndex {
             state.todayCorrect += 1
             state.streak += 1
+            if let existing = state.wrongWeights[key] {
+                let updated = existing - 1
+                if updated <= 0 {
+                    state.wrongWeights.removeValue(forKey: key)
+                } else {
+                    state.wrongWeights[key] = updated
+                }
+            }
         } else {
             state.streak = 0
+            let current = state.wrongWeights[key, default: 0]
+            state.wrongWeights[key] = min(6, current + 2)
         }
         saveState(state)
         return state
@@ -119,12 +126,7 @@ final class QuizStore {
     func nextQuestion() -> QuizState {
         var state = loadState()
         state.selectedIndex = nil
-        state.currentQuestion = QuizEngine.generateQuestion(
-            mode: state.mode,
-            intonationDifficulty: state.intonationDifficulty,
-            intervalStyle: state.intervalStyle,
-            chordStyle: state.chordStyle
-        )
+        state.currentQuestion = makeQuestion(for: state)
         saveState(state)
         return state
     }
@@ -134,21 +136,18 @@ final class QuizStore {
         var state = loadState()
         switch state.mode {
         case .intonation:
-            state.intonationDifficulty = state.intonationDifficulty.next
+            state.intonationPreset = state.intonationPreset.next
         case .interval:
-            state.intervalStyle = state.intervalStyle.toggled
-        case .chord:
+            state.intervalStyle = state.intervalStyle.next
+        case .chord, .inversion:
             state.chordStyle = state.chordStyle.toggled
+        case .staff:
+            state.staffClefMode = state.staffClefMode.next
         default:
             return state
         }
         state.selectedIndex = nil
-        state.currentQuestion = QuizEngine.generateQuestion(
-            mode: state.mode,
-            intonationDifficulty: state.intonationDifficulty,
-            intervalStyle: state.intervalStyle,
-            chordStyle: state.chordStyle
-        )
+        state.currentQuestion = makeQuestion(for: state)
         saveState(state)
         return state
     }
@@ -159,6 +158,28 @@ final class QuizStore {
         state.timbre = state.timbre.toggled
         saveState(state)
         return state
+    }
+
+    @discardableResult
+    func toggleBeginnerOnly() -> QuizState {
+        var state = loadState()
+        state.beginnerOnly.toggle()
+        state.selectedIndex = nil
+        state.currentQuestion = makeQuestion(for: state)
+        saveState(state)
+        return state
+    }
+
+    private func makeQuestion(for state: QuizState) -> QuizQuestion {
+        QuizEngine.generateQuestion(
+            mode: state.mode,
+            intonationPreset: state.intonationPreset,
+            intervalStyle: state.intervalStyle,
+            chordStyle: state.chordStyle,
+            staffClefMode: state.staffClefMode,
+            beginnerOnly: state.beginnerOnly,
+            wrongWeights: state.wrongWeights
+        )
     }
 
     private func persistUnlocked(_ state: QuizState) {

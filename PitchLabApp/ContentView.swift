@@ -19,7 +19,7 @@ struct ContentView: View {
 
             TheoryReferenceView()
                 .tabItem {
-                    Label("樂理速查", systemImage: "music.note.list")
+                    Label("樂理百科", systemImage: "book.closed.fill")
                 }
                 .tag(2)
         }
