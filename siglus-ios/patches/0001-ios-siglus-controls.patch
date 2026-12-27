@@ -1,0 +1,511 @@
+diff --git a/crates/siglus_scene_vm/src/ios_host.rs b/crates/siglus_scene_vm/src/ios_host.rs
+index 0965a6b..0ebdaa7 100644
+--- a/crates/siglus_scene_vm/src/ios_host.rs
++++ b/crates/siglus_scene_vm/src/ios_host.rs
+@@ -16,6 +16,7 @@ use crate::host::{
+     default_frame_interval_ms,
+ };
+ use crate::render::Renderer;
++use crate::runtime::input::VmMouseButton;
+ 
+ static IOS_PANIC_HOOK: Once = Once::new();
+ 
+@@ -337,6 +338,36 @@ pub unsafe extern "C" fn siglus_ios_ime_preedit(
+     host.ime_preedit(&text, cursor);
+ }
+ 
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn siglus_ios_mouse_button(
++    handle: *mut c_void,
++    button: i32,
++    pressed: i32,
++) {
++    let Some(host) = (unsafe { (handle as *mut SiglusHost).as_mut() }) else {
++        return;
++    };
++    let btn = match button {
++        0 => VmMouseButton::Left,
++        1 => VmMouseButton::Right,
++        2 => VmMouseButton::Middle,
++        _ => return,
++    };
++    if pressed != 0 {
++        host.mouse_down(btn);
++    } else {
++        host.mouse_up(btn);
++    }
++}
++
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn siglus_ios_mouse_wheel(handle: *mut c_void, delta_y: i32) {
++    let Some(host) = (unsafe { (handle as *mut SiglusHost).as_mut() }) else {
++        return;
++    };
++    host.mouse_wheel(delta_y);
++}
++
+ #[unsafe(no_mangle)]
+ pub unsafe extern "C" fn siglus_ios_key_down(handle: *mut c_void, key_code: i32) {
+     let Some(host) = (unsafe { (handle as *mut SiglusHost).as_mut() }) else {
+diff --git a/platform/ios/SiglusLauncher/Headers/siglus.h b/platform/ios/SiglusLauncher/Headers/siglus.h
+index 4aaf82c..30588de 100644
+--- a/platform/ios/SiglusLauncher/Headers/siglus.h
++++ b/platform/ios/SiglusLauncher/Headers/siglus.h
+@@ -55,6 +55,10 @@ void siglus_ios_submit_messagebox_result(void *handle, uint64_t request_id, int6
+ int32_t siglus_ios_step(void *handle, uint32_t dt_ms);
+ void siglus_ios_resize(void *handle, uint32_t surface_width, uint32_t surface_height);
+ void siglus_ios_touch(void *handle, int32_t phase, double x_points, double y_points);
++void siglus_ios_mouse_button(void *handle, int32_t button, int32_t pressed);
++void siglus_ios_mouse_wheel(void *handle, int32_t delta_y);
++void siglus_ios_key_down(void *handle, int32_t key_code);
++void siglus_ios_key_up(void *handle, int32_t key_code);
+ void siglus_ios_text_input(void *handle, const char *text_utf8);
+ void siglus_ios_ime_preedit(void *handle, const char *text_utf8, int32_t cursor_start, int32_t cursor_end);
+ void siglus_ios_destroy(void *handle);
+diff --git a/platform/ios/SiglusLauncher/SiglusLauncher/SiglusPlayer.swift b/platform/ios/SiglusLauncher/SiglusLauncher/SiglusPlayer.swift
+index daa54b5..fdb8196 100644
+--- a/platform/ios/SiglusLauncher/SiglusLauncher/SiglusPlayer.swift
++++ b/platform/ios/SiglusLauncher/SiglusLauncher/SiglusPlayer.swift
+@@ -43,6 +43,36 @@ private func siglus_ios_destroy(_ handle: UnsafeMutableRawPointer?) -> Void
+ @_silgen_name("siglus_ios_touch")
+ private func siglus_ios_touch(_ handle: UnsafeMutableRawPointer?, _ phase: Int32, _ xPoints: Double, _ yPoints: Double) -> Void
+ 
++@_silgen_name("siglus_ios_mouse_button")
++private func siglus_ios_mouse_button(_ handle: UnsafeMutableRawPointer?, _ button: Int32, _ pressed: Int32) -> Void
++
++@_silgen_name("siglus_ios_mouse_wheel")
++private func siglus_ios_mouse_wheel(_ handle: UnsafeMutableRawPointer?, _ deltaY: Int32) -> Void
++
++@_silgen_name("siglus_ios_key_down")
++private func siglus_ios_key_down(_ handle: UnsafeMutableRawPointer?, _ keyCode: Int32) -> Void
++
++@_silgen_name("siglus_ios_key_up")
++private func siglus_ios_key_up(_ handle: UnsafeMutableRawPointer?, _ keyCode: Int32) -> Void
++
++private enum SiglusVK {
++    static let backspace: Int32 = 0x08
++    static let tab: Int32 = 0x09
++    static let enter: Int32 = 0x0D
++    static let shift: Int32 = 0x10
++    static let control: Int32 = 0x11
++    static let alt: Int32 = 0x12
++    static let escape: Int32 = 0x1B
++    static let space: Int32 = 0x20
++    static let end: Int32 = 0x23
++    static let home: Int32 = 0x24
++    static let arrowLeft: Int32 = 0x25
++    static let arrowUp: Int32 = 0x26
++    static let arrowRight: Int32 = 0x27
++    static let arrowDown: Int32 = 0x28
++    static let delete: Int32 = 0x2E
++}
++
+ typealias SiglusMessageboxCallback = @convention(c) (
+     UnsafeMutableRawPointer?,
+     UInt64,
+@@ -95,12 +125,20 @@ final class SiglusMetalView: UIView {
+ 
+     // phase: 0 began, 1 moved, 2 ended, 3 cancelled
+     var onTouch: ((Int32, Double, Double) -> Void)?
++    var onRightClick: (() -> Void)?
++    var onWheel: ((Int32) -> Void)?
++
++    private var twoFingerStart: CGPoint? = nil
++    private var twoFingerScrolled = false
++    private var trackingSingle = false
++    private var lastSinglePoint: CGPoint = .zero
++
+     override init(frame: CGRect) {
+         super.init(frame: frame)
+         isOpaque = true
+         backgroundColor = .black
+         isUserInteractionEnabled = true
+-        isMultipleTouchEnabled = false
++        isMultipleTouchEnabled = true
+     }
+ 
+     required init?(coder: NSCoder) {
+@@ -108,7 +146,7 @@ final class SiglusMetalView: UIView {
+         isOpaque = true
+         backgroundColor = .black
+         isUserInteractionEnabled = true
+-        isMultipleTouchEnabled = false
++        isMultipleTouchEnabled = true
+     }
+ 
+     func configureScale(_ scale: CGFloat) {
+@@ -124,16 +162,84 @@ final class SiglusMetalView: UIView {
+         }
+     }
+ 
+-    private func send(_ phase: Int32, _ touches: Set<UITouch>) {
++    private func centroid(_ touches: Set<UITouch>) -> CGPoint {
++        var x: CGFloat = 0
++        var y: CGFloat = 0
++        for t in touches {
++            let p = t.location(in: self)
++            x += p.x
++            y += p.y
++        }
++        let n = CGFloat(max(touches.count, 1))
++        return CGPoint(x: x / n, y: y / n)
++    }
++
++    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
++        let all = event?.allTouches ?? touches
++        if all.count >= 2 {
++            if trackingSingle {
++                onTouch?(3, Double(lastSinglePoint.x), Double(lastSinglePoint.y))
++                trackingSingle = false
++            }
++            if twoFingerStart == nil {
++                twoFingerStart = centroid(all)
++                twoFingerScrolled = false
++            }
++            return
++        }
+         guard let t = touches.first else { return }
+-        let p = t.location(in: self) // points
+-        onTouch?(phase, Double(p.x), Double(p.y))
++        let p = t.location(in: self)
++        lastSinglePoint = p
++        trackingSingle = true
++        onTouch?(0, Double(p.x), Double(p.y))
++    }
++
++    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
++        let all = event?.allTouches ?? touches
++        if let start = twoFingerStart, all.count >= 2 {
++            let now = centroid(all)
++            let dy = now.y - start.y
++            if abs(dy) > 24 {
++                // Positive WHEEL_DELTA (+120) scrolls up (backlog); negative (-120) scrolls down.
++                onWheel?(dy > 0 ? 120 : -120)
++                twoFingerStart = now
++                twoFingerScrolled = true
++            }
++            return
++        }
++        guard trackingSingle, let t = touches.first else { return }
++        let p = t.location(in: self)
++        lastSinglePoint = p
++        onTouch?(1, Double(p.x), Double(p.y))
++    }
++
++    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
++        if twoFingerStart != nil {
++            let remaining = (event?.allTouches ?? touches).filter { $0.phase != .ended && $0.phase != .cancelled }
++            if remaining.isEmpty {
++                if !twoFingerScrolled {
++                    onRightClick?()
++                }
++                twoFingerStart = nil
++                twoFingerScrolled = false
++            }
++            return
++        }
++        guard trackingSingle, let t = touches.first else { return }
++        let p = t.location(in: self)
++        lastSinglePoint = p
++        trackingSingle = false
++        onTouch?(2, Double(p.x), Double(p.y))
+     }
+ 
+-    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) { send(0, touches) }
+-    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) { send(1, touches) }
+-    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) { send(2, touches) }
+-    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) { send(3, touches) }
++    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
++        if trackingSingle {
++            onTouch?(3, Double(lastSinglePoint.x), Double(lastSinglePoint.y))
++        }
++        trackingSingle = false
++        twoFingerStart = nil
++        twoFingerScrolled = false
++    }
+ }
+ 
+ // MARK: - UIViewController that owns the engine + CADisplayLink
+@@ -154,6 +260,18 @@ final class SiglusPlayerViewController: UIViewController {
+     private var viewportPx: (UInt32, UInt32, UInt32, UInt32) = (0, 0, 1, 1)
+     private var viewportPoints: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+ 
++    // Collapsible virtual-key toolbar state
++    private let toolbar = UIStackView()
++    private var toolbarExpanded = false
++    private var shiftHeld = false
++    private var ctrlHeld = false
++    private var toggleButton: UIButton? = nil
++    private var shiftButton: UIButton? = nil
++    private var ctrlButton: UIButton? = nil
++    private var collapsibleButtons: [UIButton] = []
++
++    override var canBecomeFirstResponder: Bool { true }
++
+     init(gameRoot: String, onExit: @escaping () -> Void) {
+         self.gameRoot = gameRoot
+         self.onExit = onExit
+@@ -179,6 +297,241 @@ final class SiglusPlayerViewController: UIViewController {
+             let gamePoint = self.mapPointToGame(x: x, y: y)
+             siglus_ios_touch(h, phase, gamePoint.x, gamePoint.y)
+         }
++        metalView.onRightClick = { [weak self] in
++            self?.sendRightClick()
++        }
++        metalView.onWheel = { [weak self] delta in
++            guard let h = self?.handle else { return }
++            siglus_ios_mouse_wheel(h, delta)
++        }
++
++        setupControlToolbar()
++    }
++
++    private func setupControlToolbar() {
++        toolbar.axis = .vertical
++        toolbar.alignment = .center
++        toolbar.spacing = 8
++        toolbar.translatesAutoresizingMaskIntoConstraints = false
++        view.addSubview(toolbar)
++        NSLayoutConstraint.activate([
++            toolbar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
++            toolbar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 8),
++        ])
++
++        let toggle = makeToolbarButton(title: nil, symbol: "keyboard", action: #selector(toggleToolbarTapped))
++        toggleButton = toggle
++        toolbar.addArrangedSubview(toggle)
++
++        let shiftBtn = makeToolbarButton(title: "Shift", symbol: nil, action: #selector(shiftTapped))
++        shiftButton = shiftBtn
++        let ctrlBtn = makeToolbarButton(title: "Ctrl", symbol: nil, action: #selector(ctrlTapped))
++        ctrlButton = ctrlBtn
++        let rclickBtn = makeToolbarButton(title: "Menu", symbol: nil, action: #selector(rightClickTapped))
++        let spaceBtn = makeToolbarButton(title: "Hide", symbol: nil, action: #selector(spaceTapped))
++        let escBtn = makeToolbarButton(title: "Esc", symbol: nil, action: #selector(escTapped))
++        let quitBtn = makeToolbarButton(title: nil, symbol: "xmark", action: #selector(quitTapped))
++
++        collapsibleButtons = [shiftBtn, ctrlBtn, rclickBtn, spaceBtn, escBtn, quitBtn]
++        for btn in collapsibleButtons {
++            btn.isHidden = true
++            toolbar.addArrangedSubview(btn)
++        }
++    }
++
++    private func makeToolbarButton(title: String?, symbol: String?, action: Selector) -> UIButton {
++        let button = UIButton(type: .system)
++        if let symbol {
++            button.setImage(UIImage(systemName: symbol), for: .normal)
++        }
++        if let title {
++            button.setTitle(title, for: .normal)
++            button.titleLabel?.font = UIFont.systemFont(ofSize: 11, weight: .semibold)
++        }
++        button.tintColor = .white
++        button.setTitleColor(.white, for: .normal)
++        button.backgroundColor = UIColor.black.withAlphaComponent(0.38)
++        button.layer.cornerRadius = 18
++        button.layer.borderWidth = 0.5
++        button.layer.borderColor = UIColor.white.withAlphaComponent(0.25).cgColor
++        button.widthAnchor.constraint(equalToConstant: 44).isActive = true
++        button.heightAnchor.constraint(equalToConstant: 36).isActive = true
++        button.addTarget(self, action: action, for: .touchUpInside)
++        return button
++    }
++
++    private func updateHeldButtonStyles() {
++        let activeColor = UIColor.systemBlue.withAlphaComponent(0.80)
++        let idleColor = UIColor.black.withAlphaComponent(0.38)
++        shiftButton?.backgroundColor = shiftHeld ? activeColor : idleColor
++        ctrlButton?.backgroundColor = ctrlHeld ? activeColor : idleColor
++    }
++
++    private func releaseHeldKeys() {
++        guard let h = handle else {
++            shiftHeld = false
++            ctrlHeld = false
++            updateHeldButtonStyles()
++            return
++        }
++        if shiftHeld {
++            siglus_ios_key_up(h, SiglusVK.shift)
++            shiftHeld = false
++        }
++        if ctrlHeld {
++            siglus_ios_key_up(h, SiglusVK.control)
++            ctrlHeld = false
++        }
++        updateHeldButtonStyles()
++    }
++
++    private func sendRightClick() {
++        guard let h = handle else { return }
++        siglus_ios_mouse_button(h, 1, 1)
++        siglus_ios_mouse_button(h, 1, 0)
++    }
++
++    private func pulseKey(_ code: Int32) {
++        guard let h = handle else { return }
++        siglus_ios_key_down(h, code)
++        DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
++            guard let h = self?.handle else { return }
++            siglus_ios_key_up(h, code)
++        }
++    }
++
++    @objc private func toggleToolbarTapped() {
++        toolbarExpanded.toggle()
++        for btn in collapsibleButtons {
++            btn.isHidden = !toolbarExpanded
++        }
++        toggleButton?.setImage(
++            UIImage(systemName: toolbarExpanded ? "chevron.up" : "keyboard"),
++            for: .normal
++        )
++    }
++
++    @objc private func shiftTapped() {
++        guard let h = handle else { return }
++        shiftHeld.toggle()
++        if shiftHeld {
++            siglus_ios_key_down(h, SiglusVK.shift)
++        } else {
++            siglus_ios_key_up(h, SiglusVK.shift)
++        }
++        updateHeldButtonStyles()
++    }
++
++    @objc private func ctrlTapped() {
++        guard let h = handle else { return }
++        ctrlHeld.toggle()
++        if ctrlHeld {
++            siglus_ios_key_down(h, SiglusVK.control)
++        } else {
++            siglus_ios_key_up(h, SiglusVK.control)
++        }
++        updateHeldButtonStyles()
++    }
++
++    @objc private func rightClickTapped() {
++        sendRightClick()
++    }
++
++    @objc private func spaceTapped() {
++        pulseKey(SiglusVK.space)
++    }
++
++    @objc private func escTapped() {
++        pulseKey(SiglusVK.escape)
++    }
++
++    @objc private func quitTapped() {
++        let alert = UIAlertController(
++            title: "Return to Games?",
++            message: "Unsaved progress will be lost.",
++            preferredStyle: .alert
++        )
++        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
++        alert.addAction(UIAlertAction(title: "Quit", style: .destructive) { [weak self] _ in
++            self?.releaseHeldKeys()
++            self?.stopDisplayLink()
++            self?.onExit()
++        })
++        present(alert, animated: true)
++    }
++
++    // MARK: - Physical / Bluetooth keyboard support (iOS 14+)
++
++    private func mapKeyboardCode(_ usage: UIKeyboardHIDUsage) -> Int32? {
++        switch usage {
++        case .keyboardLeftShift, .keyboardRightShift: return SiglusVK.shift
++        case .keyboardLeftControl, .keyboardRightControl: return SiglusVK.control
++        case .keyboardLeftAlt, .keyboardRightAlt: return SiglusVK.alt
++        case .keyboardReturnOrEnter, .keypadEnter: return SiglusVK.enter
++        case .keyboardEscape: return SiglusVK.escape
++        case .keyboardSpacebar: return SiglusVK.space
++        case .keyboardTab: return SiglusVK.tab
++        case .keyboardDeleteOrBackspace: return SiglusVK.backspace
++        case .keyboardDeleteForward: return SiglusVK.delete
++        case .keyboardHome: return SiglusVK.home
++        case .keyboardEnd: return SiglusVK.end
++        case .keyboardLeftArrow: return SiglusVK.arrowLeft
++        case .keyboardUpArrow: return SiglusVK.arrowUp
++        case .keyboardRightArrow: return SiglusVK.arrowRight
++        case .keyboardDownArrow: return SiglusVK.arrowDown
++        default:
++            let raw = usage.rawValue
++            // HID A..Z: 0x04..0x1D -> VK 0x41..0x5A
++            if raw >= UIKeyboardHIDUsage.keyboardA.rawValue && raw <= UIKeyboardHIDUsage.keyboardZ.rawValue {
++                return Int32(0x41 + (raw - UIKeyboardHIDUsage.keyboardA.rawValue))
++            }
++            // HID 1..9: 0x1E..0x26 -> VK 0x31..0x39; 0: 0x27 -> VK 0x30
++            if raw >= UIKeyboardHIDUsage.keyboard1.rawValue && raw <= UIKeyboardHIDUsage.keyboard9.rawValue {
++                return Int32(0x31 + (raw - UIKeyboardHIDUsage.keyboard1.rawValue))
++            }
++            if raw == UIKeyboardHIDUsage.keyboard0.rawValue {
++                return 0x30
++            }
++            return nil
++        }
++    }
++
++    override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
++        guard let h = handle else {
++            super.pressesBegan(presses, with: event)
++            return
++        }
++        var handled = false
++        for press in presses {
++            if let usage = press.key?.keyCode, let vk = mapKeyboardCode(usage) {
++                siglus_ios_key_down(h, vk)
++                handled = true
++            }
++        }
++        if !handled {
++            super.pressesBegan(presses, with: event)
++        }
++    }
++
++    override func pressesEnded(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
++        guard let h = handle else {
++            super.pressesEnded(presses, with: event)
++            return
++        }
++        var handled = false
++        for press in presses {
++            if let usage = press.key?.keyCode, let vk = mapKeyboardCode(usage) {
++                siglus_ios_key_up(h, vk)
++                handled = true
++            }
++        }
++        if !handled {
++            super.pressesEnded(presses, with: event)
++        }
++    }
++
++    override func pressesCancelled(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
++        pressesEnded(presses, with: event)
+     }
+ 
+     override func viewDidLayoutSubviews() {
+@@ -217,15 +570,21 @@ final class SiglusPlayerViewController: UIViewController {
+         }
+ 
+         setNeedsStatusBarAppearanceUpdate()
++        becomeFirstResponder()
+         startDisplayLink()
+     }
+ 
+     override func viewWillDisappear(_ animated: Bool) {
+         super.viewWillDisappear(animated)
++        releaseHeldKeys()
+         stopDisplayLink()
+     }
+ 
+     deinit {
++        if let h = handle {
++            if shiftHeld { siglus_ios_key_up(h, SiglusVK.shift) }
++            if ctrlHeld { siglus_ios_key_up(h, SiglusVK.control) }
++        }
+         stopDisplayLink()
+         if handle != nil {
+             siglus_ios_set_native_messagebox_callback(handle, nil, nil)

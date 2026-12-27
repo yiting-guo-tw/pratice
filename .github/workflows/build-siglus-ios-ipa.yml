@@ -1,0 +1,291 @@
+name: Build Siglus iOS Unsigned IPA
+
+on:
+  workflow_dispatch:
+    inputs:
+      siglus_ref:
+        description: 'Branch, tag, or commit of xmoezzz/siglus_rs'
+        required: false
+        default: 'main'
+        type: string
+      app_display_name:
+        description: 'iOS App display name'
+        required: false
+        default: 'Siglus'
+        type: string
+      bundle_id:
+        description: 'Custom bundle identifier for sideloading'
+        required: false
+        default: 'com.chino.siglus'
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - 'siglus-ios/**'
+      - '.github/workflows/build-siglus-ios-ipa.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-ios-ipa:
+    name: Build Unsigned iOS IPA (arm64)
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      RUSTFLAGS: "-A static_mut_refs"
+      CARGO_TERM_COLOR: always
+
+    steps:
+      - name: Checkout CI config and patches
+        uses: actions/checkout@v4
+        with:
+          path: ci-config
+
+      - name: Checkout xmoezzz/siglus_rs
+        uses: actions/checkout@v4
+        with:
+          repository: xmoezzz/siglus_rs
+          ref: ${{ inputs.siglus_ref || 'main' }}
+          path: siglus_rs
+          submodules: recursive
+
+      - name: Apply custom patches (if any)
+        working-directory: siglus_rs
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          patches=(../ci-config/siglus-ios/patches/*.patch)
+          if [ ${#patches[@]} -eq 0 ]; then
+            echo "No custom patches found in ci-config/siglus-ios/patches/."
+            exit 0
+          fi
+          for patch in "${patches[@]}"; do
+            echo "Checking and applying patch: $patch"
+            git apply --check "$patch"
+            git apply --verbose "$patch"
+          done
+
+      - name: Customize App display name and bundle identifier (if non-default)
+        shell: bash
+        env:
+          APP_DISPLAY_NAME: ${{ inputs.app_display_name || 'Siglus' }}
+          BUNDLE_ID: ${{ inputs.bundle_id || 'com.chino.siglus' }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import plistlib
+          import re
+          import subprocess
+          from pathlib import Path
+
+          app_display_name = os.environ.get("APP_DISPLAY_NAME", "").strip()
+          bundle_id = os.environ.get("BUNDLE_ID", "").strip()
+
+          custom_name = bool(app_display_name) and app_display_name != "Siglus"
+          custom_bundle = bool(bundle_id) and bundle_id != "com.chino.siglus"
+
+          if not custom_name and not custom_bundle:
+              print("Inputs match defaults; skipping project.yml and Info.plist customization.")
+              raise SystemExit(0)
+
+          if custom_bundle and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", bundle_id):
+              raise SystemExit(f"Invalid bundle_id: {bundle_id!r}. Use reverse-DNS characters [A-Za-z0-9.-].")
+
+          ios_dir = Path("siglus_rs/platform/ios/SiglusLauncher")
+          project_yml = ios_dir / "project.yml"
+
+          if project_yml.is_file():
+              text = project_yml.read_text(encoding="utf-8")
+              updated = text
+
+              if custom_bundle:
+                  bundle_scalar = json.dumps(bundle_id)
+                  updated, count = re.subn(
+                      r"(?m)^([ \t]*PRODUCT_BUNDLE_IDENTIFIER[ \t]*:[ \t]*).*$",
+                      lambda m: f"{m.group(1)}{bundle_scalar}",
+                      updated,
+                  )
+                  print(f"Updated PRODUCT_BUNDLE_IDENTIFIER in {project_yml} ({count} occurrence(s)).")
+
+              if custom_name:
+                  name_scalar = json.dumps(app_display_name, ensure_ascii=False)
+                  updated, count = re.subn(
+                      r"(?m)^([ \t]*(?:INFOPLIST_KEY_)?CFBundleDisplayName[ \t]*:[ \t]*).*$",
+                      lambda m: f"{m.group(1)}{name_scalar}",
+                      updated,
+                  )
+                  print(f"Updated CFBundleDisplayName in {project_yml} ({count} occurrence(s)).")
+
+              if updated != text:
+                  try:
+                      import yaml  # type: ignore
+                      yaml.safe_load(updated)
+                      print("Validated modified project.yml with PyYAML.")
+                  except ImportError:
+                      print("PyYAML not preinstalled; skipping PyYAML parse check (regex line-level scalar edit used).")
+                  project_yml.write_text(updated, encoding="utf-8")
+          else:
+              print(f"Warning: {project_yml} not found.")
+
+          plist_candidates = sorted(ios_dir.rglob("Info.plist"))
+          if not plist_candidates:
+              print(f"No Info.plist found under {ios_dir}; XcodeGen will generate it from project.yml.")
+          for plist_path in plist_candidates:
+              with plist_path.open("rb") as f:
+                  data = plistlib.load(f)
+
+              changed = False
+              if custom_name:
+                  data["CFBundleDisplayName"] = app_display_name
+                  changed = True
+              if custom_bundle:
+                  existing_id = str(data.get("CFBundleIdentifier", ""))
+                  if existing_id and not existing_id.startswith("$("):
+                      data["CFBundleIdentifier"] = bundle_id
+                      changed = True
+
+              if changed:
+                  with plist_path.open("wb") as f:
+                      plistlib.dump(data, f, fmt=plistlib.FMT_XML, sort_keys=False)
+                  subprocess.run(["plutil", "-lint", str(plist_path)], check=True)
+                  print(f"Updated and lint-verified {plist_path}.")
+          PY
+
+      - name: Install Rust toolchain with iOS targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+
+      - name: Cache Rust dependencies and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: siglus_rs
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build Rust iOS XCFramework
+        working-directory: siglus_rs
+        shell: bash
+        run: |
+          set -euo pipefail
+          chmod +x platform/scripts/build_ios_xcframework.sh
+          ./platform/scripts/build_ios_xcframework.sh
+
+      - name: Generate Xcode project and build unsigned iOS app
+        working-directory: siglus_rs/platform/ios/SiglusLauncher
+        shell: bash
+        env:
+          APP_DISPLAY_NAME: ${{ inputs.app_display_name || 'Siglus' }}
+        run: |
+          set -euo pipefail
+          xcodegen generate --spec project.yml
+
+          # Ensure custom CFBundleDisplayName survives if XcodeGen regenerated Info.plist
+          if [ -n "${APP_DISPLAY_NAME:-}" ] && [ "$APP_DISPLAY_NAME" != "Siglus" ]; then
+            python3 - <<'PY'
+          import os, plistlib, subprocess
+          from pathlib import Path
+
+          name = os.environ["APP_DISPLAY_NAME"].strip()
+          for plist in sorted(Path(".").rglob("Info.plist")):
+              if any(p.endswith(".xcodeproj") for p in plist.parts):
+                  continue
+              with plist.open("rb") as f:
+                  data = plistlib.load(f)
+              if data.get("CFBundleDisplayName") != name:
+                  data["CFBundleDisplayName"] = name
+                  with plist.open("wb") as f:
+                      plistlib.dump(data, f, fmt=plistlib.FMT_XML, sort_keys=False)
+                  subprocess.run(["plutil", "-lint", str(plist)], check=True)
+                  print(f"Synced CFBundleDisplayName in generated {plist}.")
+          PY
+          fi
+
+          PROJ=$(find . -maxdepth 1 -name '*.xcodeproj' -print -quit)
+          if [ -z "$PROJ" ]; then
+            echo "::error::No .xcodeproj generated by xcodegen."
+            exit 1
+          fi
+          echo "Using Xcode project: $PROJ"
+
+          SCHEME=$(xcodebuild -list -json -project "$PROJ" | python3 -c '
+          import json, sys
+          schemes = json.load(sys.stdin)["project"]["schemes"]
+          print("SiglusLauncher" if "SiglusLauncher" in schemes else schemes[0])
+          ')
+          echo "Using Xcode scheme: $SCHEME"
+
+          xcodebuild \
+            -project "$PROJ" \
+            -scheme "$SCHEME" \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            build
+
+      - name: Package unsigned IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          PRODUCTS_DIR="$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos"
+          if [ -d "$PRODUCTS_DIR/Siglus.app" ]; then
+            APP_PATH="$PRODUCTS_DIR/Siglus.app"
+          elif [ -d "$PRODUCTS_DIR/SiglusLauncher.app" ]; then
+            APP_PATH="$PRODUCTS_DIR/SiglusLauncher.app"
+          else
+            APP_PATH=$(find "$PRODUCTS_DIR" -maxdepth 1 -name '*.app' -print -quit)
+          fi
+
+          if [ -z "${APP_PATH:-}" ] || [ ! -d "$APP_PATH" ]; then
+            echo "::error::Could not find built .app bundle in $PRODUCTS_DIR"
+            ls -la "$PRODUCTS_DIR" || true
+            exit 1
+          fi
+          echo "Found built app bundle: $APP_PATH"
+
+          STAGE_DIR="$RUNNER_TEMP/ipa-stage"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR/Payload"
+
+          APP_NAME=$(basename "$APP_PATH")
+          ditto "$APP_PATH" "$STAGE_DIR/Payload/$APP_NAME"
+          rm -rf "$STAGE_DIR/Payload/$APP_NAME/_CodeSignature"
+          find "$STAGE_DIR/Payload" -name '.DS_Store' -delete
+
+          IPA_PATH="$RUNNER_TEMP/Siglus-ios-arm64-unsigned.ipa"
+          rm -f "$IPA_PATH"
+          cd "$STAGE_DIR"
+          COPYFILE_DISABLE=1 zip -qry "$IPA_PATH" Payload
+          ls -lh "$IPA_PATH"
+
+      - name: Verify IPA zip structure
+        shell: bash
+        run: |
+          set -euo pipefail
+          IPA_PATH="$RUNNER_TEMP/Siglus-ios-arm64-unsigned.ipa"
+          test -s "$IPA_PATH"
+          unzip -t "$IPA_PATH" > /dev/null
+          unzip -l "$IPA_PATH"
+          unzip -Z1 "$IPA_PATH" | grep -E '^Payload/[^/]+\.app/Info\.plist$'
+
+      - name: Upload unsigned IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Siglus-ios-arm64-unsigned
+          path: ${{ runner.temp }}/Siglus-ios-arm64-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 30
